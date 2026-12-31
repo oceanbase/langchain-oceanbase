@@ -26,16 +26,27 @@ OceanBase currently has the ability to store vectors. Users can easily perform t
 | **0.5.x** | `>=0.3,<2` | `>=0.6,<2` | `>=3,<5` | Wider floor — works on older LangGraph (`0.6.x` / LangGraph 1.x with `langgraph-checkpoint 3.x`). Stay here if you cannot move to a `langgraph-checkpoint` 4.x stack. |
 
 Guidance:
-- **On LangChain `1.x` with `langgraph-checkpoint 4.x`** (langgraph `1.0.6+`): use `0.6.4` or later in the `0.6.x` line to include the checkpoint security fixes and updated dependency minimums. `langgraph-checkpoint 4.x` is what provides the `copy_thread` / `delete_for_runs` / `prune` checkpoint capabilities.
+- **On LangChain `1.x` with `langgraph-checkpoint 4.x`** (langgraph `1.0.6+`): use `0.6.5` or later in the `0.6.x` line for case- and accent-sensitive checkpoint and memory isolation. `langgraph-checkpoint 4.x` is what provides the `copy_thread` / `delete_for_runs` / `prune` checkpoint capabilities.
 - **Pinned to `langgraph-checkpoint 3.x`, langgraph `<1.0.6`, or LangChain `0.3.x`**: pin `langchain-oceanbase>=0.5,<0.6`; `0.6.x` will not resolve against that stack.
 
 ```bash
 # LangChain 1.x with a langgraph-checkpoint 4.x stack
-pip install -U "langchain-oceanbase>=0.6.4,<0.7"
+pip install -U "langchain-oceanbase>=0.6.5,<0.7"
 
 # Pinned to langgraph-checkpoint 3.x / older LangGraph you cannot upgrade yet
 pip install "langchain-oceanbase>=0.5,<0.6"
 ```
+
+### Upgrading to 0.6.5
+
+On databases with a case- or accent-insensitive collation, earlier versions could match different users' checkpoint keys or memory prefixes. Version 0.6.5 distinguishes `alice`, `ALICE` and `Alicé`.
+
+1. Back up the database and stop older clients. Schedule a maintenance window for large tables because changing the collation can rebuild indexes and lock tables.
+2. Run `OceanBaseCheckpointSaver.setup()` or `await saver.asetup()` with a migration account that can alter tables. This checks `checkpoints`, `checkpoint_blobs` and `checkpoint_writes` and converts their text columns to `utf8mb4_bin` where needed. The deprecated `OceanBaseSaver` does this for its own tables during initialization. Existing UTF-8 (`utf8mb4`) Store tables need no rewrite.
+3. Resume traffic only after verification succeeds. If an upgrade is interrupted, fix the reported problem and run setup again. For a customized schema with extra text columns, have the database owner migrate the saver columns individually. The saver refuses unverified keys.
+4. Review historical records and backups if identifiers may already have collided. A schema change cannot recover overwritten data or establish who owns mixed records.
+
+Derive the permitted thread and namespace from the authenticated user. Keep unscoped operations such as `list(None)` and searches with an empty prefix restricted to trusted callers. Avoid identifiers distinguished only by trailing spaces because some databases ignore them in `VARCHAR` comparisons.
 
 ## LangChain Integration
 
@@ -47,7 +58,7 @@ For LangGraph applications, the recommended persistence surfaces are:
 - `OceanBaseCheckpointSaver` for graph state, replay, and time-travel workflows
 - `OceanBaseStore` for long-term memory, retrieval, and TTL-backed storage
 
-The deprecated `langchain_oceanbase.checkpoint.OceanBaseSaver` remains available for compatibility. Version `0.6.4` fixes SQL injection and cross-thread/namespace reads in that implementation. Applications still using it should upgrade; new applications should import `OceanBaseCheckpointSaver` from `langchain_oceanbase`. See the [checkpoint example](./examples/langgraph_agent.py) and [0.6.4 release notes](./CHANGELOG.md#064).
+The deprecated `langchain_oceanbase.checkpoint.OceanBaseSaver` remains available for compatibility. Version `0.6.4` fixes SQL injection and cross-thread/namespace reads in that implementation. Upgrade to `0.6.5` for case- and accent-sensitive keys as well. New applications should import `OceanBaseCheckpointSaver` from `langchain_oceanbase`. See the [checkpoint example](./examples/langgraph_agent.py) and [0.6.5 release notes](./CHANGELOG.md#065).
 
 The package support story is straightforward:
 - OceanBase: full pack support for vectorstore + checkpoint + store
@@ -190,7 +201,7 @@ If `connection_args` is omitted, the client defaults to `localhost:2881` with us
 ## Installation
 
 ```bash
-pip install -U "langchain-oceanbase>=0.6.4,<0.7"
+pip install -U "langchain-oceanbase>=0.6.5,<0.7"
 ```
 
 ### Requirements
@@ -213,7 +224,7 @@ pip install -U "langchain-oceanbase>=0.6.4,<0.7"
 For built-in embedding functionality (no API keys required), install the optional `pyseekdb` extra:
 
 ```bash
-pip install -U "langchain-oceanbase[pyseekdb]>=0.6.4,<0.7"
+pip install -U "langchain-oceanbase[pyseekdb]>=0.6.5,<0.7"
 ```
 
 It provides:
