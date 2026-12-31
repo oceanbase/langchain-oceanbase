@@ -1,14 +1,17 @@
 from __future__ import annotations
 
 import time
-from types import SimpleNamespace
-from unittest.mock import patch
+from datetime import timedelta
+from types import MappingProxyType, SimpleNamespace
+from unittest.mock import MagicMock, patch
 
 import pytest
 from langchain_core.embeddings import Embeddings
 from sqlalchemy import MetaData, create_engine
+from sqlalchemy.dialects import mysql
 from sqlalchemy.exc import ResourceClosedError
 from sqlalchemy.pool import StaticPool
+from sqlalchemy.schema import CreateTable
 
 from langchain_oceanbase.store import OceanBaseStore
 
@@ -86,6 +89,14 @@ def test_put_and_get_round_trip(store: OceanBaseStore) -> None:
     assert item.value == {"theme": "dark", "age": 12}
 
 
+@pytest.mark.asyncio
+async def test_put_accepts_read_only_mappings(store: OceanBaseStore) -> None:
+    value = MappingProxyType({"text": "python"})
+    store.put(("docs",), "one", value)
+    await store.aput(("docs",), "two", value)
+    assert [r.value for r in store.search(("docs",), query="python")] == [value, value]
+
+
 def test_search_honors_filters_and_comparison_operators(store: OceanBaseStore) -> None:
     store.put(("docs", "team-a"), "one", {"text": "python guide", "age": 12})
     store.put(("docs", "team-a"), "two", {"text": "java guide", "age": 8})
@@ -114,6 +125,40 @@ def test_search_treats_namespace_prefix_metacharacters_as_literals(
 
     assert [result.key for result in percent_results] == ["literal-percent"]
     assert [result.key for result in underscore_results] == ["literal-underscore"]
+
+
+def test_mysql_binary_namespace_matching(store: OceanBaseStore) -> None:
+    dialect = mysql.dialect()
+    ddl = str(CreateTable(store._items_table).compile(dialect=dialect))
+    expected = "namespace_path VARCHAR(512) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin"
+    assert expected in ddl
+
+    conn = MagicMock(dialect=dialect)
+    store._fetch_candidate_rows(conn, ("alice",))
+    stmt = conn.execute.call_args.args[0]
+    sql = str(stmt.compile(dialect=dialect))
+    assert "namespace_path COLLATE utf8mb4_bin" in sql
+
+
+@pytest.mark.asyncio
+async def test_prefix_isolation_precedes_ranking_pagination_and_ttl(
+    store: OceanBaseStore,
+) -> None:
+    # SQLite's LIKE also folds ASCII case, even on a binary-collated column.
+    start = store._now()
+    with patch.object(store, "_now", return_value=start):
+        store.put(("users", "ALICE", "docs"), "one", {"text": "python"}, ttl=5)
+        store.put(("users", "alice", "docs"), "one", {"text": "java"}, ttl=5)
+
+    prefix = ("users", "alice")
+    with patch.object(store, "_now", return_value=start + timedelta(minutes=3)):
+        assert store.search(prefix, offset=1) == []
+        results = await store.asearch(prefix, query="python", limit=1, refresh_ttl=True)
+        assert [result.namespace for result in results] == [(*prefix, "docs")]
+
+    with patch.object(store, "_now", return_value=start + timedelta(minutes=6)):
+        assert store.get(("users", "ALICE", "docs"), "one") is None
+        assert store.get((*prefix, "docs"), "one") is not None
 
 
 def test_semantic_search_ranks_indexed_items_and_fills_with_scoreless_items(
@@ -172,7 +217,8 @@ def test_store_treats_empty_closed_results_as_missing_rows(store: OceanBaseStore
             )
         ),
     )
-    mock_conn = SimpleNamespace(execute=lambda stmt: mock_result)
+    mock_conn = MagicMock()
+    mock_conn.execute.return_value = mock_result
 
     assert store._fetch_row_by_item_id(mock_conn, "missing") is None
     assert store._fetch_candidate_rows(mock_conn, None) == []
