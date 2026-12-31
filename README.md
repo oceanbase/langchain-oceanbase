@@ -227,6 +227,8 @@ For built-in embedding functionality (no API keys required), install the optiona
 pip install -U "langchain-oceanbase[pyseekdb]>=0.6.5,<0.7"
 ```
 
+Version 0.6.5 excludes `pyseekdb==1.4.1` because it restarts the embedded database between operations with `pyobvector==0.2.29`. The tested client is `pyseekdb==1.4.0.post1`.
+
 It provides:
 - Local ONNX-based embedding inference
 - Default embedding model: `all-MiniLM-L6-v2` (384 dimensions)

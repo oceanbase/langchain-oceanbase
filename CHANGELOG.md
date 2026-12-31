@@ -7,7 +7,8 @@ All notable changes to this project are documented in this file.
 - **Security** — Distinguish checkpoint and memory identifiers that differ by case or accent. Both checkpoint savers verify the collations of existing keys and upgrade standard tables to `utf8mb4_bin`. Store checks the namespace prefix before ranking, pagination and TTL refresh on both new and existing tables.
 - **Upgrade** — Back up the database, stop old clients and run `OceanBaseCheckpointSaver.setup()` with `ALTER` privileges before resuming traffic. The legacy saver upgrades its tables during initialization. Existing Store tables need no rewrite. Review any suspected past collisions separately. See the [upgrade guide](./README.md#upgrading-to-065).
 - Return pending writes in LangGraph replay order by task path, task ID and index. Accept read-only mapping values for both synchronous and asynchronous Store writes.
-- Consolidate 19 dependency updates, including LangGraph `1.2.14`, LangGraph Checkpoint `4.4.1`, LangGraph SDK `0.4.17`, LangChain Core `1.6.10`, LangSmith `0.14.11`, pyseekdb `1.4.1` and aiohttp `3.14.5` in the Poetry lockfile. Allow protobuf 7 for the optional pyseekdb extra.
+- Consolidate updates from 19 dependency PRs, including LangGraph `1.2.14`, LangGraph Checkpoint `4.4.1`, LangGraph SDK `0.4.17`, LangChain Core `1.6.10`, LangSmith `0.14.11` and aiohttp `3.14.5` in the Poetry lockfile. Allow protobuf 7 for the optional pyseekdb extra.
+- Keep pyseekdb `1.4.0.post1` in the lockfile and exclude `1.4.1` from the optional extra. With pyobvector `0.2.29`, that version shuts down the embedded database when a connection is returned and repeats startup on the next operation.
 - Run the read-only branch validation on pull requests and make Store TTL integration tests independent of database startup latency.
 
 ## [0.6.4]
