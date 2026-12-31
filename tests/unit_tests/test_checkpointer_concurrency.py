@@ -97,10 +97,10 @@ def test_unknown_pool_defaults_to_serialized(
     assert saver._serialize_access is True
 
 
-def test_cursor_acquires_lock_only_when_serializing(
+def test_connection_acquires_lock_only_when_serializing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """_cursor takes the global lock for embedded but not for pooled backends."""
+    """_connection takes the global lock for embedded but not for pooled backends."""
 
     class TrackingLock:
         def __init__(self) -> None:
@@ -134,7 +134,7 @@ def test_cursor_acquires_lock_only_when_serializing(
     install_engine(embedded)
     lock = TrackingLock()
     embedded.lock = lock  # type: ignore[assignment]
-    with embedded._cursor():
+    with embedded._connection():
         pass
     assert lock.entered == 1
 
@@ -147,6 +147,6 @@ def test_cursor_acquires_lock_only_when_serializing(
     install_engine(remote)
     lock2 = TrackingLock()
     remote.lock = lock2  # type: ignore[assignment]
-    with remote._cursor():
+    with remote._connection():
         pass
     assert lock2.entered == 0

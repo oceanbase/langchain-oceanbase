@@ -24,6 +24,7 @@ except ImportError:
 from pyobvector import ObVecClient
 from sqlalchemy import BLOB, Column, String, text
 
+from langchain_oceanbase._checkpoint_schema import ensure_binary_collation
 from langchain_oceanbase.vectorstores import DEFAULT_OCEANBASE_CONNECTION
 
 
@@ -112,6 +113,8 @@ class OceanBaseSaver(BaseCheckpointSaver):
                 columns=cols,
                 indexes=None,
                 vidxs=None,
+                mysql_charset="utf8mb4",
+                mysql_collate="utf8mb4_bin",
             )
 
         # Table 2: Writes (Pending writes)
@@ -134,6 +137,25 @@ class OceanBaseSaver(BaseCheckpointSaver):
                 columns=cols,
                 indexes=None,
                 vidxs=None,
+                mysql_charset="utf8mb4",
+                mysql_collate="utf8mb4_bin",
+            )
+
+        # Check existing tables too. A binary SELECT alone cannot prevent an
+        # upsert from overwriting a different user's case-insensitive key.
+        keys = ("thread_id", "checkpoint_ns", "checkpoint_id")
+        with self.client.engine.begin() as conn:
+            ensure_binary_collation(
+                conn,
+                self.table_name,
+                (*keys, "parent_checkpoint_id", "type", "created_at"),
+                migrate=True,
+            )
+            ensure_binary_collation(
+                conn,
+                self.writes_table_name,
+                (*keys, "task_id", "idx", "channel", "type"),
+                migrate=True,
             )
 
     def _select(self, sql: str, params: Dict[str, Any]) -> list[Any]:

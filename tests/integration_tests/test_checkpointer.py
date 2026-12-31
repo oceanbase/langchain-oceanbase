@@ -18,6 +18,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
 
 from langchain_oceanbase import OceanBaseCheckpointSaver
+from tests.integration_tests._backend_utils import server_connection_args_from_env
 
 # ==============================================================================
 # Test Fixtures
@@ -96,6 +97,11 @@ def checkpointer_factory(request: pytest.FixtureRequest):
     if _ci_mysql_server_available():
         return lambda: create_checkpointer(
             connection_args=_mysql_connection_args_from_env()
+        )
+
+    if _ci_db_type() in {"seekdb", "oceanbase"}:
+        return lambda: create_checkpointer(
+            connection_args=server_connection_args_from_env()
         )
 
     seekdb_path = request.getfixturevalue("seekdb_path")
@@ -523,3 +529,48 @@ class TestLangGraphIntegration:
 
         # Cleanup
         checkpointer2.delete_thread(unique_thread_id)
+
+
+@pytest.mark.parametrize("scope", ["thread_id", "checkpoint_ns"])
+def test_case_and_accent_isolation(checkpointer, unique_thread_id, scope):
+    """Identical checkpoint, blob and pending-write keys can coexist per user."""
+    names = ("alice", "ALICE", "alicé", "Alicé")
+    configs = {}
+    threads = set()
+    try:
+        for name in names:
+            keys = {"thread_id": unique_thread_id, "checkpoint_ns": ""}
+            keys[scope] = f"{unique_thread_id}-{name}"
+            threads.add(keys["thread_id"])
+            config = {"configurable": keys}
+            assert checkpointer.get_tuple(config) is None
+            assert list(checkpointer.list(config)) == []
+            data = {
+                "id": "same",
+                "v": 1,
+                "ts": "2024-01-01T00:00:00+00:00",
+                "channel_values": {"messages": [name], "MESSAGES": ["control"]},
+                "channel_versions": {"messages": "1", "MESSAGES": "1"},
+                "versions_seen": {},
+            }
+            saved = checkpointer.put(config, data, {}, data["channel_versions"])
+            checkpointer.put_writes(saved, [("reply", name)], "same-task")
+            configs[name] = saved
+
+        if scope == "thread_id":
+            removed = configs.pop("ALICE")
+            checkpointer.delete_thread(removed["configurable"]["thread_id"])
+            assert checkpointer.get_tuple(removed) is None
+
+        for name, saved in configs.items():
+            result = checkpointer.get_tuple(saved)
+            assert result is not None
+            assert result.checkpoint["channel_values"] == {
+                "messages": [name],
+                "MESSAGES": ["control"],
+            }
+            assert result.pending_writes == [("same-task", "reply", name)]
+            assert [r.config for r in checkpointer.list(saved)] == [saved]
+    finally:
+        for thread_id in threads:
+            checkpointer.delete_thread(thread_id)

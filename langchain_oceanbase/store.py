@@ -45,6 +45,7 @@ from sqlalchemy import (
     select,
     update,
 )
+from sqlalchemy.dialects.mysql import VARCHAR
 from sqlalchemy.engine import Connection, Row
 from sqlalchemy.exc import ResourceClosedError
 
@@ -52,6 +53,7 @@ from langchain_oceanbase.exceptions import OceanBaseConnectionError
 from langchain_oceanbase.vectorstores import DEFAULT_OCEANBASE_CONNECTION
 
 _TOKENIZED_FIELDS_KEY = "__tokenized_fields"
+_NAMESPACE_COLLATION = "utf8mb4_bin"
 
 
 def _is_empty_result_resource_closed_error(error: ResourceClosedError) -> bool:
@@ -104,7 +106,13 @@ class OceanBaseStore(BaseStore):
             self.table_name,
             self._metadata,
             Column("item_id", String(64), primary_key=True),
-            Column("namespace_path", String(512), nullable=False),
+            Column(
+                "namespace_path",
+                VARCHAR(
+                    512, charset="utf8mb4", collation=_NAMESPACE_COLLATION
+                ).with_variant(String(512), "sqlite"),
+                nullable=False,
+            ),
             Column("namespace_json", JSON, nullable=False),
             Column("item_key", Text, nullable=False),
             Column("value_json", JSON, nullable=False),
@@ -371,8 +379,9 @@ class OceanBaseStore(BaseStore):
             return
 
         now = self._now()
+        value = dict(op.value)
         existing = self._fetch_row_by_item_id(conn, item_id)
-        index_data = self._build_index_entries(op.value, op.index)
+        index_data = self._build_index_entries(value, op.index)
         ttl_minutes = op.ttl
         expires_at = self._compute_expires_at(now, ttl_minutes)
 
@@ -381,7 +390,7 @@ class OceanBaseStore(BaseStore):
             "namespace_path": self._encode_namespace(op.namespace),
             "namespace_json": list(op.namespace),
             "item_key": str(op.key),
-            "value_json": op.value,
+            "value_json": value,
             "index_data": index_data,
             "created_at": (
                 existing._mapping["created_at"] if existing is not None else now
@@ -410,8 +419,9 @@ class OceanBaseStore(BaseStore):
             return
 
         now = self._now()
+        value = dict(op.value)
         existing = self._fetch_row_by_item_id(conn, item_id)
-        index_data = await self._abuild_index_entries(op.value, op.index)
+        index_data = await self._abuild_index_entries(value, op.index)
         ttl_minutes = op.ttl
         expires_at = self._compute_expires_at(now, ttl_minutes)
 
@@ -420,7 +430,7 @@ class OceanBaseStore(BaseStore):
             "namespace_path": self._encode_namespace(op.namespace),
             "namespace_json": list(op.namespace),
             "item_key": str(op.key),
-            "value_json": op.value,
+            "value_json": value,
             "index_data": index_data,
             "created_at": (
                 existing._mapping["created_at"] if existing is not None else now
@@ -463,22 +473,37 @@ class OceanBaseStore(BaseStore):
         self, conn: Connection, namespace_prefix: tuple[str, ...] | None
     ) -> list[Row[Any]]:
         stmt = select(self._items_table).where(self._live_condition())
-        if namespace_prefix is not None:
+        if namespace_prefix:
             prefix = self._escape_like_pattern(self._encode_namespace(namespace_prefix))
-            stmt = stmt.where(
-                self._items_table.c.namespace_path.like(f"{prefix}%", escape="\\")
+            path = self._items_table.c.namespace_path
+            # create_all() leaves existing case/accent-insensitive columns intact.
+            match_path = (
+                path
+                if conn.dialect.name == "sqlite"
+                else path.collate(_NAMESPACE_COLLATION)
             )
+            stmt = stmt.where(match_path.like(f"{prefix}%", escape="\\"))
         stmt = stmt.order_by(
             self._items_table.c.namespace_path,
             self._items_table.c.created_at,
             self._items_table.c.item_id,
         )
         try:
-            return list(conn.execute(stmt).fetchall())
+            rows = conn.execute(stmt).fetchall()
         except ResourceClosedError as exc:
             if _is_empty_result_resource_closed_error(exc):
                 return []
             raise
+        # Some engines (e.g. SQLite) ignore collation for LIKE. Check the
+        # original labels before ranking, pagination or refreshing any TTL.
+        if not namespace_prefix:
+            return list(rows)
+        return [
+            row
+            for row in rows
+            if tuple(row._mapping["namespace_json"][: len(namespace_prefix)])
+            == namespace_prefix
+        ]
 
     def _row_to_item(self, row: Row[Any]) -> Item:
         mapping = row._mapping

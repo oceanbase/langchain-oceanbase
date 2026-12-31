@@ -4,6 +4,7 @@ import uuid
 
 import pytest
 from langchain_core.messages import HumanMessage
+from sqlalchemy import text
 
 from langchain_oceanbase.checkpoint import OceanBaseSaver
 
@@ -29,14 +30,11 @@ def saver():
         writes_table_name=writes_table_name,
     )
 
-    yield saver
-
-    # Cleanup
     try:
-        saver.client.drop_table(table_name)
-        saver.client.drop_table(writes_table_name)
-    except Exception:
-        pass
+        yield saver
+    finally:
+        saver.client.drop_table_if_exist(table_name)
+        saver.client.drop_table_if_exist(writes_table_name)
 
 
 def test_put_and_get_tuple(saver):
@@ -159,11 +157,57 @@ def test_put_writes(saver):
     assert w1[2] == "value-1"
 
 
+@pytest.mark.parametrize("upgrade", [False, True])
+def test_legacy_checkpoint_keys_preserve_case_and_accents(saver, upgrade):
+    """Colliding keys survive both checkpoint and pending-write upserts."""
+    names = ("alice", "ALICE", "Alicé", "alicé")
+    # Change one component at a time so a single unsafe column fails the test.
+    values = [("alice", "alice", "alice")]
+    for name in names[1:]:
+        values.extend(
+            [
+                (name, "alice", "alice"),
+                ("alice", name, "alice"),
+                ("alice", "alice", name),
+            ]
+        )
+    configs = []
+    for value in values:
+        thread_id, namespace, checkpoint_id = value
+        keys = {"thread_id": thread_id, "checkpoint_ns": namespace}
+        config = saver.put(
+            {"configurable": keys}, {"id": checkpoint_id}, {"key": value}, {}
+        )
+        saver.put_writes(config, [("messages", value)], names[0])
+        configs.append(config)
+        if upgrade and value == values[0]:
+            # Recreate the pre-upgrade schema with data in both tables.
+            with saver.client.engine.begin() as conn:
+                for table in (saver.table_name, saver.writes_table_name):
+                    conn.execute(
+                        text(
+                            f"ALTER TABLE `{table}` CONVERT TO CHARACTER SET "
+                            "utf8mb4 COLLATE utf8mb4_general_ci"
+                        )
+                    )
+            saver._create_tables_if_not_exists()
+        for task in names[1:]:
+            saver.put_writes(config, [("messages", value)], task)
+
+    for config, value in zip(configs, values):
+        result = saver.get_tuple(config)
+        assert result is not None
+        assert result.metadata["key"] == value
+        assert sorted(result.pending_writes) == sorted(
+            (task, "messages", value) for task in names
+        )
+        listed = [item.metadata["key"] for item in saver.list(config)]
+        assert sorted(listed) == sorted(v for v in values if v[:2] == value[:2])
+
+
 @pytest.mark.parametrize("suffix", ["", "'\\; -- :bind 雪"])
 def test_legacy_read_isolation_and_bound_values(saver, suffix):
     """Exercise bound keys, pending writes and pagination on the real backend."""
-    from sqlalchemy import text
-
     keys = {"thread_id": "thread" + suffix, "checkpoint_ns": "namespace" + suffix}
     configs = []
     for thread_keys, checkpoint_id, created_at in [

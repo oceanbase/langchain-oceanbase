@@ -5,6 +5,7 @@ from __future__ import annotations
 import pickle
 from collections.abc import Iterator
 from typing import Any
+from unittest.mock import MagicMock
 
 import pytest
 from pyobvector import ObVecClient
@@ -25,6 +26,39 @@ def test_legacy_oceanbase_saver_emits_deprecation_warning(
 
     with pytest.warns(DeprecationWarning, match="OceanBaseCheckpointSaver"):
         OceanBaseSaver(connection_args={})
+
+
+@pytest.mark.parametrize("unsafe_table", ["custom_cp", "custom_writes"])
+def test_legacy_saver_refuses_unmigrated_tables(
+    monkeypatch: pytest.MonkeyPatch, unsafe_table: str
+) -> None:
+    """A failed migration of either existing table must block all operations."""
+    client = MagicMock()
+    client.check_table_exists.return_value = True
+    monkeypatch.setattr(
+        OceanBaseSaver,
+        "_create_client",
+        lambda self, **_: setattr(self, "client", client),
+    )
+
+    def verify(
+        conn: Any, table: str, columns: tuple[str, ...], *, migrate: bool = False
+    ) -> None:
+        assert migrate
+        assert {"thread_id", "checkpoint_ns", "checkpoint_id"} <= set(columns)
+        if table == "custom_writes":
+            assert "task_id" in columns
+        if table == unsafe_table:
+            raise RuntimeError("ALTER denied")
+
+    monkeypatch.setattr(
+        "langchain_oceanbase.checkpoint.saver.ensure_binary_collation", verify
+    )
+    with (
+        pytest.warns(DeprecationWarning),
+        pytest.raises(RuntimeError, match="ALTER denied"),
+    ):
+        OceanBaseSaver({}, "custom_cp", "custom_writes")
 
 
 @pytest.fixture

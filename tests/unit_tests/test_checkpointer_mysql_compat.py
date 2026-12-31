@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 
 import pytest
 
@@ -101,9 +101,10 @@ def test_setup_repairs_missing_indexes_when_versions_are_already_recorded(
     def fake_cursor():  # type: ignore[no-untyped-def]
         yield conn
 
-    monkeypatch.setattr(saver, "_cursor", fake_cursor)
+    monkeypatch.setattr(saver, "_connection", fake_cursor)
     monkeypatch.setattr(saver, "_existing_index_names", lambda *_: set())
 
+    monkeypatch.setattr(saver, "_check_schema", lambda *_, **kw: None)
     saver.setup()
 
     create_index_sql = [sql for sql in conn.executed_sql if "CREATE INDEX" in sql]
@@ -121,8 +122,71 @@ def test_setup_reraises_unexpected_missing_index_repair_error(
     def fake_cursor():  # type: ignore[no-untyped-def]
         yield conn
 
-    monkeypatch.setattr(saver, "_cursor", fake_cursor)
+    monkeypatch.setattr(saver, "_connection", fake_cursor)
     monkeypatch.setattr(saver, "_existing_index_names", lambda *_: set())
 
     with pytest.raises(RuntimeError, match="syntax error"):
         saver.setup()
+
+
+def test_setup_converts_only_remaining_unsafe_tables(saver, monkeypatch):
+    from unittest.mock import MagicMock
+
+    from langchain_oceanbase.checkpointer import _CHECKPOINT_COLUMNS
+
+    conn = MagicMock()
+    conn.dialect.identifier_preparer.quote_identifier.side_effect = lambda name: (
+        f"`{name}`"
+    )
+    conn.execute.return_value.fetchone.return_value = (6,)
+    unsafe = {"checkpoint_blobs"}
+    altered = []
+
+    def execute(sql):
+        table = sql.split("`")[1]
+        if sql.startswith("ALTER TABLE"):
+            assert "CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_bin" in sql
+            altered.append(table)
+            unsafe.remove(table)
+        else:
+            assert sql.startswith("SHOW FULL COLUMNS")
+            rows = [
+                (
+                    name,
+                    "varchar",
+                    "utf8mb4_general_ci" if table in unsafe else "utf8mb4_bin",
+                )
+                for name in _CHECKPOINT_COLUMNS[table]
+            ]
+            result = MagicMock()
+            result.fetchall.return_value = rows
+            return result
+
+    conn.exec_driver_sql.side_effect = execute
+    monkeypatch.setattr(saver, "_connection", lambda: nullcontext(conn))
+    monkeypatch.setattr(saver, "_ensure_required_indexes", lambda _: None)
+
+    with pytest.raises(RuntimeError, match="Run setup"):
+        saver.delete_thread("ALICE")
+    conn.execute.assert_not_called()
+    saver.setup()
+    saver.setup()
+    assert altered == ["checkpoint_blobs"]
+    assert saver._schema_verified
+
+
+@pytest.mark.parametrize("custom", [False, True])
+def test_unverified_migration_fails_closed(custom):
+    from unittest.mock import MagicMock
+
+    from langchain_oceanbase._checkpoint_schema import ensure_binary_collation
+
+    conn = MagicMock()
+    rows = [("thread_id", "varchar", "utf8mb4_general_ci")]
+    if custom:
+        rows.append(("extra", "varchar", "utf8mb4_general_ci"))
+    conn.exec_driver_sql.return_value.fetchall.return_value = rows
+    with pytest.raises(RuntimeError, match="utf8mb4_bin"):
+        ensure_binary_collation(conn, "checkpoints", ("thread_id",), migrate=True)
+    # A custom schema needs manual migration. Otherwise verify the result of ALTER.
+    assert conn.exec_driver_sql.call_count == (1 if custom else 3)
