@@ -1,7 +1,7 @@
 # mypy: disable-error-code="import-untyped,no-untyped-def"
 from __future__ import annotations
 
-import time
+from datetime import timedelta
 from typing import Any
 
 import pytest
@@ -150,8 +150,12 @@ def test_store_case_and_accent_isolation(store_factory, legacy_namespace_path) -
         assert store.get(("users", name, "docs"), "note").value == {"text": name}
 
 
-def test_store_semantic_search_and_ttl(store_factory) -> None:
+def test_store_semantic_search_and_ttl(store_factory, monkeypatch) -> None:
     store = store_factory()
+    # Keep the real database and TTL comparisons. Native startup and query
+    # latency can otherwise consume the entire three-second TTL before get().
+    now = store._now().replace(microsecond=0)
+    monkeypatch.setattr(store, "_now", lambda: now)
 
     store.put(("memories",), "python", {"text": "python memory"})
     store.put(("memories",), "java", {"text": "java memory"})
@@ -161,26 +165,15 @@ def test_store_semantic_search_and_ttl(store_factory) -> None:
     ranked = store.search(("memories",), query="python", limit=2)
     assert [result.key for result in ranked] == ["python", "java"]
 
-    time.sleep(1.0)
+    now += timedelta(seconds=1)
     assert store.get(("memories",), "ttl", refresh_ttl=True) is not None
 
-    control_expiration_deadline = time.monotonic() + 4.5
-    while time.monotonic() < control_expiration_deadline:
-        if store.get(("memories",), "ttl-control", refresh_ttl=False) is None:
-            break
-        time.sleep(0.2)
-    else:
-        pytest.fail("Control TTL item did not expire in time")
-
+    now += timedelta(seconds=2)
+    assert store.get(("memories",), "ttl-control", refresh_ttl=False) is None
     assert store.get(("memories",), "ttl", refresh_ttl=False) is not None
 
-    expiration_deadline = time.monotonic() + 3.5
-    while time.monotonic() < expiration_deadline:
-        if store.get(("memories",), "ttl", refresh_ttl=False) is None:
-            break
-        time.sleep(0.2)
-    else:
-        pytest.fail("TTL item did not expire after the refreshed TTL window")
+    now += timedelta(seconds=1)
+    assert store.get(("memories",), "ttl", refresh_ttl=False) is None
 
 
 @pytest.mark.asyncio
