@@ -37,6 +37,7 @@ from sqlalchemy.engine import Connection
 from sqlalchemy.exc import ResourceClosedError
 from sqlalchemy.pool import NullPool
 
+from langchain_oceanbase._checkpoint_schema import ensure_binary_collation
 from langchain_oceanbase.exceptions import OceanBaseConnectionError
 from langchain_oceanbase.vectorstores import DEFAULT_OCEANBASE_CONNECTION
 
@@ -61,7 +62,7 @@ MIGRATIONS = [
         checkpoint JSON NOT NULL,
         metadata JSON,
         PRIMARY KEY (thread_id, checkpoint_ns, checkpoint_id)
-    );""",
+    ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin;""",
     # Migration 2: Create checkpoint_blobs table
     """CREATE TABLE IF NOT EXISTS checkpoint_blobs (
         thread_id VARCHAR(255) NOT NULL,
@@ -71,7 +72,7 @@ MIGRATIONS = [
         `type` VARCHAR(255) NOT NULL,
         `blob` LONGBLOB,
         PRIMARY KEY (thread_id, checkpoint_ns, channel, version)
-    );""",
+    ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin;""",
     # Migration 3: Create checkpoint_writes table
     """CREATE TABLE IF NOT EXISTS checkpoint_writes (
         thread_id VARCHAR(255) NOT NULL,
@@ -84,7 +85,7 @@ MIGRATIONS = [
         `blob` LONGBLOB NOT NULL,
         task_path VARCHAR(255) NOT NULL DEFAULT '',
         PRIMARY KEY (thread_id, checkpoint_ns, checkpoint_id, task_id, idx)
-    );""",
+    ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin;""",
     # Migration 4: Add indexes for better query performance
     """CREATE INDEX idx_checkpoints_thread_id
        ON checkpoints(thread_id);""",
@@ -95,6 +96,26 @@ MIGRATIONS = [
     """CREATE INDEX idx_checkpoint_writes_thread_id
        ON checkpoint_writes(thread_id);""",
 ]
+
+_CHECKPOINT_COLUMNS = {
+    "checkpoints": (
+        "thread_id",
+        "checkpoint_ns",
+        "checkpoint_id",
+        "parent_checkpoint_id",
+        "type",
+    ),
+    "checkpoint_blobs": ("thread_id", "checkpoint_ns", "channel", "version", "type"),
+    "checkpoint_writes": (
+        "thread_id",
+        "checkpoint_ns",
+        "checkpoint_id",
+        "task_id",
+        "channel",
+        "type",
+        "task_path",
+    ),
+}
 
 REQUIRED_INDEX_MIGRATIONS = (
     ("checkpoints", "idx_checkpoints_thread_id", MIGRATIONS[4]),
@@ -231,6 +252,7 @@ class OceanBaseCheckpointSaver(BaseCheckpointSaver[str]):
             else DEFAULT_OCEANBASE_CONNECTION
         )
         self.lock = threading.Lock()
+        self._schema_verified = False
         self._executor = ThreadPoolExecutor(max_workers=max_workers)
         self._kwargs = kwargs
         self._create_client(**kwargs)
@@ -341,7 +363,7 @@ class OceanBaseCheckpointSaver(BaseCheckpointSaver[str]):
         return pool is None or isinstance(pool, NullPool)
 
     @contextmanager
-    def _cursor(self) -> Iterator[Connection]:
+    def _connection(self) -> Iterator[Connection]:
         """Create a database connection as a context manager.
 
         Acquires the global lock only for backends that require serialized
@@ -354,6 +376,20 @@ class OceanBaseCheckpointSaver(BaseCheckpointSaver[str]):
         with lock_cm:
             with self.obvector.engine.connect() as conn:
                 yield conn
+
+    def _check_schema(self, conn: Connection, *, migrate: bool = False) -> None:
+        for table, columns in _CHECKPOINT_COLUMNS.items():
+            ensure_binary_collation(conn, table, columns, migrate=migrate)
+        self._schema_verified = True
+
+    @contextmanager
+    def _cursor(self) -> Iterator[Connection]:
+        # Applications may run setup once in a separate deployment job. Verify
+        # the actual schema before this instance's first read or write as well.
+        with self._connection() as conn:
+            if not self._schema_verified:
+                self._check_schema(conn)
+            yield conn
 
     @staticmethod
     def _result_fetchone_or_none(result: Any) -> Any:
@@ -406,7 +442,8 @@ class OceanBaseCheckpointSaver(BaseCheckpointSaver[str]):
                 checkpointer = OceanBaseCheckpointSaver(connection_args=connection_args)
                 checkpointer.setup()  # Must be called before using the checkpointer
         """
-        with self._cursor() as conn:
+        with self._connection() as conn:
+            self._schema_verified = False
             # Create migrations table first
             conn.execute(text(MIGRATIONS[0]))
             conn.commit()
@@ -432,6 +469,7 @@ class OceanBaseCheckpointSaver(BaseCheckpointSaver[str]):
             # Repair missing indexes for MySQL users who recorded old migrations
             # before index creation succeeded.
             self._ensure_required_indexes(conn)
+            self._check_schema(conn, migrate=True)
             conn.commit()
 
     async def _run(self, func: Any, /, *args: Any, **kwargs: Any) -> Any:
@@ -709,7 +747,7 @@ class OceanBaseCheckpointSaver(BaseCheckpointSaver[str]):
             "WHERE thread_id = :thread_id "
             "AND checkpoint_ns = :checkpoint_ns "
             "AND checkpoint_id = :checkpoint_id "
-            "ORDER BY task_id, idx"
+            "ORDER BY task_path, task_id, idx"
         )
         result = conn.execute(
             query,

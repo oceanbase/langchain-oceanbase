@@ -1,11 +1,13 @@
 # mypy: disable-error-code="import-untyped,no-untyped-def"
 from __future__ import annotations
 
-import time
+from datetime import timedelta
 from typing import Any
 
 import pytest
 from langchain_core.embeddings import Embeddings
+from sqlalchemy import MetaData
+from sqlalchemy.dialects.mysql import VARCHAR
 
 from langchain_oceanbase import OceanBaseStore
 from tests.integration_tests._backend_utils import (
@@ -44,7 +46,9 @@ def store_factory(
 ):
     stores: list[OceanBaseStore] = []
 
-    def factory(**kwargs: Any) -> OceanBaseStore:
+    def factory(
+        *, legacy_namespace_path: bool = False, **kwargs: Any
+    ) -> OceanBaseStore:
         store = OceanBaseStore(
             connection_args=integration_connection_args,
             index={"dims": 3, "embed": DummyEmbeddings(), "fields": ["text"]},
@@ -54,6 +58,12 @@ def store_factory(
             **kwargs,
         )
         try:
+            if legacy_namespace_path:
+                legacy = store._items_table.to_metadata(MetaData())
+                legacy.c.namespace_path.type = VARCHAR(
+                    512, charset="utf8mb4", collation="utf8mb4_general_ci"
+                )
+                legacy.create(store.obvector.engine)
             store.setup()
         except Exception as exc:
             if (
@@ -116,8 +126,36 @@ def test_store_namespace_prefix_metacharacters_are_literal(store_factory) -> Non
     assert [result.key for result in underscore_results] == ["literal-underscore"]
 
 
-def test_store_semantic_search_and_ttl(store_factory) -> None:
+@pytest.mark.parametrize("legacy_namespace_path", [False, True])
+def test_store_case_and_accent_isolation(store_factory, legacy_namespace_path) -> None:
+    store = store_factory(legacy_namespace_path=legacy_namespace_path)
+    names = ("alice", "ALICE", "alicé", "Alicé")
+    for name in names:
+        store.put(("users", name, "docs"), "note", {"text": name})
+
+    for name in names:
+        prefix = ("users", name)
+        namespace = (*prefix, "docs")
+        assert store.list_namespaces(prefix=prefix) == [namespace]
+        for query in (None, "python"):
+            results = store.search(prefix, query=query)
+            assert [(r.namespace, r.value["text"]) for r in results] == [
+                (namespace, name)
+            ]
+
+    store.put(("users", "alice", "docs"), "NOTE", {"text": "new"})
+    store.delete(("users", "ALICE", "docs"), "note")
+    assert store.get(("users", "ALICE", "docs"), "note") is None
+    for name in ("alice", "alicé", "Alicé"):
+        assert store.get(("users", name, "docs"), "note").value == {"text": name}
+
+
+def test_store_semantic_search_and_ttl(store_factory, monkeypatch) -> None:
     store = store_factory()
+    # Keep the real database and TTL comparisons. Native startup and query
+    # latency can otherwise consume the entire three-second TTL before get().
+    now = store._now().replace(microsecond=0)
+    monkeypatch.setattr(store, "_now", lambda: now)
 
     store.put(("memories",), "python", {"text": "python memory"})
     store.put(("memories",), "java", {"text": "java memory"})
@@ -127,26 +165,15 @@ def test_store_semantic_search_and_ttl(store_factory) -> None:
     ranked = store.search(("memories",), query="python", limit=2)
     assert [result.key for result in ranked] == ["python", "java"]
 
-    time.sleep(1.0)
+    now += timedelta(seconds=1)
     assert store.get(("memories",), "ttl", refresh_ttl=True) is not None
 
-    control_expiration_deadline = time.monotonic() + 4.5
-    while time.monotonic() < control_expiration_deadline:
-        if store.get(("memories",), "ttl-control", refresh_ttl=False) is None:
-            break
-        time.sleep(0.2)
-    else:
-        pytest.fail("Control TTL item did not expire in time")
-
+    now += timedelta(seconds=2)
+    assert store.get(("memories",), "ttl-control", refresh_ttl=False) is None
     assert store.get(("memories",), "ttl", refresh_ttl=False) is not None
 
-    expiration_deadline = time.monotonic() + 3.5
-    while time.monotonic() < expiration_deadline:
-        if store.get(("memories",), "ttl", refresh_ttl=False) is None:
-            break
-        time.sleep(0.2)
-    else:
-        pytest.fail("TTL item did not expire after the refreshed TTL window")
+    now += timedelta(seconds=1)
+    assert store.get(("memories",), "ttl", refresh_ttl=False) is None
 
 
 @pytest.mark.asyncio
