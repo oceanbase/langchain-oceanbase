@@ -1,0 +1,22 @@
+tests/integration_tests/test_store.py
+  s_67578978cc7f7b::t_a32e2ec98772b1 4,153,155-158,168,171-172,175-176
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "8fcc88df031f5be3c298c419d41a485a268b8c09",
+  "prompts": {},
+  "sessions": {
+    "s_67578978cc7f7b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2cc15-ddd1-7052-924e-bf5aee529a42",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_a32e2ec98772b1": 1
+  }
+}
