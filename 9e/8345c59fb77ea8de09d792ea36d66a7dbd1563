@@ -1,0 +1,20 @@
+CHANGELOG.md
+  h_1c39a7acc7d677 10-11
+README.md
+  h_1c39a7acc7d677 230-231
+poetry.lock
+  h_1c39a7acc7d677 675-693,1041-1053,1506-1521,2292-2294,2296,2300-2301,2304-2308,2687-2727,3446-3461,3464,3471,3475,3477,3481-3482,4139-4157,5157
+pyproject.toml
+  h_1c39a7acc7d677 39-41
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "9e8345c59fb77ea8de09d792ea36d66a7dbd1563",
+  "prompts": {},
+  "humans": {
+    "h_1c39a7acc7d677": {
+      "author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  }
+}
