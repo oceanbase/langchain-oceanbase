@@ -1,0 +1,55 @@
+tests/integration_tests/test_store.py
+  s_67578978cc7f7b::t_65ee13b7fd28b5 9-10,61-66,129-141,145-150
+  s_67578978cc7f7b::t_070d3e0571903e 49-51,142-144
+  s_67578978cc7f7b::t_c1ea48bed2eea0 151-152
+tests/unit_tests/test_checkpointer_mysql_compat.py
+  s_67578978cc7f7b::t_639b4a8eb942cc 5,130-192
+  s_67578978cc7f7b::t_46b6de7efb5d1b 104,107,125
+langchain_oceanbase/store.py
+  s_67578978cc7f7b::t_2d3753536112e5 48,56,109-110,114-115,382,384,393,422,424,433,476,478-480,485,492,497-506
+  s_67578978cc7f7b::t_070d3e0571903e 111-113,481-483
+tests/integration_tests/test_checkpoint.py
+  s_67578978cc7f7b::t_b69028564c864c 34-37
+  s_67578978cc7f7b::t_b28b529e9f7b88 173-207
+  s_67578978cc7f7b::t_36d34d3b5ba04c 168-172
+  s_67578978cc7f7b::t_560b4bed6b38b6 163
+  s_67578978cc7f7b::t_b48ffd6af7e3e8 7,160-162,164-167
+langchain_oceanbase/checkpoint/saver.py
+  s_67578978cc7f7b::t_68136d83e5b2ee 149-152,155-158
+  s_67578978cc7f7b::t_41972a970bafd8 27,116-117,140-148,153-154
+langchain_oceanbase/checkpointer.py
+  s_67578978cc7f7b::t_6f21b9e439b4e0 750
+  s_67578978cc7f7b::t_46b6de7efb5d1b 40,65,75,88,100-119,255,366,380-393,445-446,472
+tests/unit_tests/test_store.py
+  s_67578978cc7f7b::t_0441d8136a4267 4,92,143-161
+  s_67578978cc7f7b::t_5322e4b0b2b6f8 130,133-134,139-140
+  s_67578978cc7f7b::t_ab30afc1c3b65e 6,11,14,131-132,135-138,141-142,220-221
+  s_67578978cc7f7b::t_ab4ea5e8b15fa9 5,93-99,162-163
+tests/integration_tests/test_checkpointer.py
+  s_67578978cc7f7b::t_639b4a8eb942cc 21,102-106,532-576
+langchain_oceanbase/_checkpoint_schema.py
+  s_67578978cc7f7b::t_25ab20b4b1273a 1-22,34-46
+  s_67578978cc7f7b::t_6bd1d3a8da0d6e 23-33
+tests/unit_tests/test_checkpointer_concurrency.py
+  s_67578978cc7f7b::t_46b6de7efb5d1b 100,103,137,150
+tests/unit_tests/test_legacy_checkpoint_saver.py
+  s_67578978cc7f7b::t_fe84d754e18ab9 57-60
+  s_67578978cc7f7b::t_5903e60c73cfd2 8,31-56,61
+  s_67578978cc7f7b::t_1260c1207a88f7 62-63
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "db10aad5b8a3ebed860eb5815d44095597ba00bb",
+  "prompts": {},
+  "sessions": {
+    "s_67578978cc7f7b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2cc15-ddd1-7052-924e-bf5aee529a42",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  }
+}
